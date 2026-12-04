@@ -1,0 +1,216 @@
+/**************|***************|***************|***************|***************|****************
+* Product Name  : MDKZ
+* Creator       :  	
+* Creator date  : 2026-10-5
+* Chip Type     : HC18M121B1
+* Programming   :  	
+* Hardware Ver  :  	
+* Software Ver  :  	
+* Remark        :  	
+实测	----VCC		LiquidLevel
+			3.5V	0.95
+			2.5V	0.85
+			2.0V	0.70
+		运行电压,1.5V
+		休眠电流:0.1ma
+================================Record==========================================================
+* Version       : 
+* Mender        :  	
+* Content       : 	
+* Date          :  
+***************|***************|***************|***************|***************|***************/
+#include <hc16p015b0.h>
+#include "holychip_define.h"
+#include "delay.h"
+#include "Pwm.h"
+/**************|***************|***************|***************|***************|****************
+* @FunctionName : Define
+* Description   : 
+***************|***************|***************|***************|***************|***************/
+#define ioPump					PORTB2
+#define ioLiquidPWR				PORTB0
+#define ioLiquidLevel			PORTB4
+#define ioBUZ					PORTB1
+
+/**************|***************|***************|***************|***************|****************
+* @FunctionName : Global Variable
+* Description   : 
+***************|***************|***************|***************|***************|***************/
+u8 g_cLiquidLevel;
+u8 g_cDataProtection;
+u8 g_cLiquidCHK;
+u8 g_cTCNT;
+u8 g_cTCNT10MS;
+u8 g_cPump;
+u8 g_cPumpTCNT;
+
+/**************|***************|***************|***************|***************|****************
+* @FunctionName : ramInitial
+* Description   : 
+***************|***************|***************|***************|***************|***************/
+void ramInitial(void)
+{
+	#asm
+	
+Raminitial:				;INITIAL RAM
+        MOVLW   0X10
+        MOVWF   FSR	
+ClearRamLoop:
+	clrf	INDF
+	incf	FSR,F
+	movlw   0xC0			;注意，本来是0X40，因为FSR最高位固定为1，所以为0XC0
+	xorwf   FSR,W
+	BTFSS   STATUS,2	
+	goto	ClearRamLoop		;CLR 10H-3FH
+	
+	MOVLW   0X60
+        MOVWF   FSR	
+ClearRamLoop1:	
+	clrf	INDF
+	incf	FSR,F
+	movlw   0xF0			;注意，本来是0X70，因为FSR最高位固定为1，所以为0XF0
+	xorwf   FSR,W
+	BTFSS   STATUS,2	
+	goto	ClearRamLoop1		;CLR 60H-6FH			
+	return
+	#endasm;		
+}
+/**************|***************|***************|***************|***************|****************
+* @FunctionName : io_initial
+* Description   : 
+***************|***************|***************|***************|***************|***************/
+void io_initial(void)
+{
+//			Bit7	Bit6	Bit5	Bit4	Bit3	Bit2	Bit1	Bit0
+//TRISB		TRISB7:0														//"1"输入,"0"输出
+//									in				out		out		out			
+	TRISB 	= 0b00010000;
+	PORTB	= 0b00010000;	
+//			Bit7	Bit6	Bit5	Bit4	Bit3	Bit2	Bit1	Bit0	
+//PHCON		PHB7:0															//上拉 "1"屏蔽,"0"使能	
+	PHCON 	= 0b11101111;		
+//			Bit7	Bit6	Bit5	Bit4	Bit3	Bit2	Bit1	Bit0	
+//PDCON		GP 		PDB2 	PDB1 	PDB0 	PDA3 	PDA2 	PDA1 	PDA0	//下拉 "1"屏蔽,"0"使能	
+//PDCON1	PDB7 	PDB6 	PDB5 	PDB4 	PDB3 	- 		PDA5 	PDA4	//下拉 "1"屏蔽,"0"使能	
+	PDCON 	= 0b11111111;	
+	PDCON1 	= 0b11111111;	
+//			Bit7	Bit6	Bit5	Bit4	Bit3	Bit2	Bit1	Bit0	
+//ODCON		ODB7:0 															//开漏:"1"使能
+//ODCON1	ANSEL5	ANSEL4 	ODA5 	ODA4 	ODA3 	ODA2 	ODA1 	ODA0	//模拟/开漏:"0"使能	
+	ODCON	= 0b00000000;
+}
+
+/**************|***************|***************|***************|***************|****************
+* @FunctionName : main
+* Description   : 
+***************|***************|***************|***************|***************|***************/
+void main(void)
+{
+	//ramInitial();	
+	io_initial();
+	t1_initial();
+   	ioLiquidPWR=1;
+   	DelayUs2x(100);
+   	g_cPump=0;g_cPumpTCNT=0;
+   	g_cTCNT10MS=0;
+   	if(g_cDataProtection==0x55)
+   	{
+   	   	if(g_cLiquidLevel!=1)  	   	   	   	   	{g_cLiquidLevel=0;g_cDataProtection=0;}	   	
+   	}
+   	else   	   	   	   	   	   	   	   	   	   	{g_cLiquidLevel=0;g_cDataProtection=0;}
+   	g_cLiquidCHK=0;
+////   	if(LVDF==1)	   	   	   	   	   	   	   	   	{g_cLiquidLevel=1;}
+   	while(1)   	   	
+   	{
+   		#asm
+   			clrwdt
+   		#endasm
+   	   	if(g_cLiquidLevel==0)
+   	   	{
+   	   	   	if(ioLiquidLevel==1)
+   	   	   	{
+   	   	   	   	g_cLiquidCHK++;
+   	   	   	   	if(g_cLiquidCHK>5)
+   	   	   	   	{  	
+   	   	   	   	   	g_cLiquidLevel=1;g_cDataProtection=0x55;
+   	   	   	   	   	PWM0P=0;  	   	   	   	   	
+   	   	   	   	   	g_cPump=0;g_cPumpTCNT=0;
+   	   	   	   	}
+   	   	   	}
+   	   	   	else 
+   	   	   	{
+   	   	   	   	switch(g_cPump)
+   	   	   	   	{
+   	   	   	   	   	case 1:	   	PWM0E	= 1;	PWM0OE=0;
+   	   	   	   	   				PWM0P=125;g_cPumpTCNT=125;
+   	   	   	   	   	   	   	   	g_cTCNT10MS=0; 	
+   	   	   	   	   	   	   	   	g_cPump=2;
+   	   	   	   	   	break;
+   	   	   	   	   	case 2:	   	if(g_cTCNT10MS>0) 
+   	   	   	   	   			 	{
+   	   	   	   	   			 		g_cTCNT10MS=0;
+   	   	   	   	   			 		PWM0P++;
+   	   	   	   	   			 		g_cPumpTCNT++;
+   	   	   	   	   			 		if(g_cPumpTCNT>=250)
+   	   	   	   	   			 		{
+   	   	   	   	   			 			PWM0P=250;
+   	   	   	   	   			 			g_cPump=3;
+   	   	   	   	   			 		}
+   	   	   	   	   			 	}
+   	   	   	   	   	break;
+   	   	   	   	   	case 3:	   	g_cPumpTCNT=0;
+   	   	   	   	   	   	   	   	g_cTCNT10MS=0;
+   	   	   	   	   	break;
+   	   	   	   	   	default:   	ioPump=0;g_cPump=1;
+                                g_cTCNT10MS=0;
+   	   	   	   	   	break;
+   	   	   	   	}
+   	   	   	}
+   	   	}
+   	   	else
+   	   	{
+   //  	   	   	if(g_cTCNT10MS>=50)	   	{g_cTCNT10MS=0;PWM1E=1;}
+   //  	   	   	else if(g_cTCNT10MS>=40){PWM1E=0;P11D=0;}
+   //  	   	   	else   	   	   	   	   	{;}
+   //  	   	   	ioPump=0;g_cPumpTCNT=0;g_cPump=0;
+   //  	   	   	ioLiquidPWR=0;
+   	   	   	g_cTCNT10MS=0;
+   	   	   	ioLiquidPWR=0;
+   	   	   	PWM0OE=1;	ioPump=0;
+   	   	   	g_cPump=0;	g_cPumpTCNT=0;
+       	    GIE = 0;
+       	   	WDTEN=0;
+       	   	#asm
+       	   		sleep
+       	   	#endasm
+   	   	}
+
+   	}
+}
+
+
+/**************|***************|***************|***************|***************|****************
+* @FunctionName	: interrupt()
+* Description  	: 
+***************|***************|***************|***************|***************|***************/
+void interrupt Timer1_Isr(void)
+{
+	if(T1IF)
+	{
+		T1IF=0;					//Clear T1IF
+
+		g_cTCNT++;
+		if(g_cTCNT==40)
+		{
+			g_cTCNT=0;
+   	   	   	g_cTCNT10MS++;
+   	   	   	//g_cPumpTCNT++;
+		}		
+	}
+}
+
+
+
+
+
+
